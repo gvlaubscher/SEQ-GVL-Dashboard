@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>South East Queensland Dashboard — Waves &amp; Tides</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌊</text></svg>">
+  <style>
+    :root {
+      /* ---- CROP TUNING (map mode only) ----
+         Windy's embed is 650px tall and the Waves & Tides table sits at the
+         bottom. The tide row is the LAST row, so the strip has to be deep
+         enough to clear it. Change --strip-height only; --strip-offset
+         follows automatically. */
+      --strip-height: 330px;
+      --strip-offset: calc(-1 * (650px - var(--strip-height)));
+
+      /* Table-only mode needs no crop, so it gets its own height. */
+      --table-height: 300px;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #1a1a2e;
+      font-family: Arial, sans-serif;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .location-block {
+      background: #16213e;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid #0f3460;
+    }
+
+    .location-label {
+      background: #0f3460;
+      color: #e0e0e0;
+      font-size: 13px;
+      font-weight: bold;
+      padding: 7px 14px;
+      letter-spacing: 0.5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .location-label span.dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #4fc3f7;
+      display: inline-block;
+      flex: none;
+    }
+
+    /* Inshore / bay points get a different dot so it is obvious at a glance
+       that they are not open-ocean swell readings. */
+    .location-label span.dot.inshore { background: #ffb74d; }
+
+    .location-label span.units {
+      margin-left: auto;
+      font-weight: normal;
+      font-size: 11px;
+      color: #8ab4d8;
+      letter-spacing: 0;
+      white-space: nowrap;
+    }
+
+    .crop-wrapper {
+      position: relative;
+      width: 100%;
+      height: var(--strip-height);
+      overflow: hidden;
+    }
+
+    .crop-wrapper iframe {
+      position: absolute;
+      top: var(--strip-offset);
+      left: 0;
+      width: 100%;
+      height: 650px;
+      border: none;
+      pointer-events: auto;
+    }
+
+    /* Table-only mode: show the whole embed, no cropping. */
+    body.table-only .crop-wrapper { height: var(--table-height); }
+    body.table-only .crop-wrapper iframe { top: 0; height: 100%; }
+  </style>
+</head>
+<body>
+
+  <script>
+    /* =====================================================================
+       CONFIG — every location is built from ONE url template below, so all
+       four panels are always the same product. There is no way for one of
+       them to quietly drift back to the plain wind table.
+
+       This is the Overberg dashboard retargeted to South East Queensland.
+       Same markup, same CSS, same refresh loop; only LOCATIONS changed.
+       ===================================================================== */
+
+    // false = cropped map embed (map hidden, Waves & Tides table showing)
+    // true  = Windy's table-only forecast embed, no map loaded at all.
+    //         Flip this to true if any panel still refuses to show the table.
+    const TABLE_ONLY = true;
+
+    // Wind units. Windy accepts: km/h, kt, m/s, mph, bft
+    const WIND_UNITS = 'km/h';
+
+    // Waves & Tides product. ECMWF WAM is the one that carries the tide row.
+    const OVERLAY = 'waves';
+    const PRODUCT = 'ecmwfWaves';
+
+    /* ---------------------------------------------------------------------
+       DO NOT NUDGE THESE COORDINATES TOWARDS SHORE.
+
+       Same rule as the Overberg board. The ECMWF wave grid is roughly 14km,
+       so any point within a few km of the coast falls in a land-masked cell
+       and Windy silently swaps in the ordinary land weather table instead.
+       Each ocean point below is deliberately pushed 15km+ into open water,
+       straight out from the break you actually care about.
+
+       The coordinate you sent is recorded on each entry as "you asked for",
+       so it is easy to see how far the working point had to move.
+
+       lat/lon and detailLat/detailLon are kept identical so map mode and
+       table mode always read the same point.
+
+       NOTE: these SEQ points were chosen from coastline geometry, not
+       confirmed in a browser the way the Overberg ones were. If a panel
+       comes back as a land weather table, walk down its fallback list.
+       --------------------------------------------------------------------- */
+    const LOCATIONS = [
+      {
+        name: 'Point Danger / Fingal Head (Coolangatta – Tweed)',
+        // you asked for: -28.194/153.584, which sits about 1km off Fingal
+        // Head and lands in a land-masked wave cell. Pushed ~15km due east
+        // into open water on the same latitude band.
+        // Fallbacks if this misses: -28.200/153.800, then -28.230/153.880
+        lat: -28.200, lon: 153.730, zoom: 11,
+        detailLat: -28.200, detailLon: 153.730   // ~16km E of Fingal Head, open ocean
+      },
+      {
+        name: 'Cape Moreton / North Point (Moreton Island)',
+        // you asked for: -27.011/153.458, right on the Cape Moreton headland.
+        // Pushed NE into the Coral Sea, clear of both Moreton Island and the
+        // north-west Moreton Bay banks.
+        // Fallbacks if this misses: -26.900/153.700, then -26.850/153.800
+        lat: -26.940, lon: 153.610, zoom: 11,
+        detailLat: -26.940, detailLon: 153.610   // ~17km NE of Cape Moreton, open ocean
+      },
+      {
+        name: 'Point Lookout (North Stradbroke Island)',
+        // you asked for: -27.389/153.531, about 5km NNE of Point Lookout and
+        // still inside the land-masked band. Pushed due east off the point.
+        // Fallbacks if this misses: -27.440/153.800, then -27.460/153.880
+        lat: -27.440, lon: 153.700, zoom: 11,
+        detailLat: -27.440, detailLon: 153.700   // ~15km E of Point Lookout, open ocean
+      },
+      {
+        name: 'Manly / Moreton Bay (Brisbane)',
+        // you asked for: -27.459/153.196, and this one is LEFT WHERE YOU PUT IT
+        // on purpose. It is inside Moreton Bay, which has no ECMWF wave grid at
+        // all, so there is no offshore nudge that would make it honest — moving
+        // it out past the bay would report Coral Sea swell and Coral Sea tide
+        // timing, neither of which is what Manly does.
+        //
+        // Expect wind, temperature and rain here, and swell fields that are
+        // blank or flat. That is the real answer for a bay, not a broken panel.
+        //
+        // If Windy returns nothing usable at all, change this entry's product
+        // by adding a line   product: 'ecmwf',   which forces the standard
+        // forecast table. Per-entry overrides are supported (see buildSrc).
+        inshore: true,
+        lat: -27.459, lon: 153.196, zoom: 13,
+        detailLat: -27.459, detailLon: 153.196   // Manly foreshore, enclosed bay
+      }
+    ];
+
+    function buildSrc(loc) {
+      const p = new URLSearchParams({
+        // The table-only embed reads lat/lon, not detailLat/detailLon, so in
+        // that mode both are pinned to the vetted offshore point.
+        lat: TABLE_ONLY ? loc.detailLat : loc.lat,
+        lon: TABLE_ONLY ? loc.detailLon : loc.lon,
+        detailLat: loc.detailLat,
+        detailLon: loc.detailLon,
+        width: 650,
+        height: 650,
+        zoom: loc.zoom,
+        level: 'surface',
+        // Per-location overrides, so one awkward panel can be switched to a
+        // different product without dragging the other three with it.
+        overlay: loc.overlay || OVERLAY,
+        product: loc.product || PRODUCT,
+        menu: '',
+        message: 'true',
+        marker: 'true',
+        calendar: 'now',
+        pressure: '',
+        type: TABLE_ONLY ? 'forecast' : 'map',
+        location: 'coordinates',
+        detail: 'true',
+        metricWind: WIND_UNITS,
+        metricTemp: '°C',
+        radarRange: -1
+      });
+      return 'https://embed.windy.com/embed2.html?' + p.toString();
+    }
+
+    function render() {
+      if (TABLE_ONLY) document.body.classList.add('table-only');
+      const html = LOCATIONS.map(function (loc) {
+        const note = loc.inshore
+          ? 'Bay point &middot; no offshore swell &middot; wind ' + WIND_UNITS
+          : 'Waves &amp; Tides &middot; wind ' + WIND_UNITS;
+        return '' +
+          '<div class="location-block">' +
+            '<div class="location-label">' +
+              '<span class="dot' + (loc.inshore ? ' inshore' : '') + '"></span>' +
+              loc.name +
+              '<span class="units">' + note + '</span>' +
+            '</div>' +
+            '<div class="crop-wrapper">' +
+              '<iframe src="' + buildSrc(loc) + '" loading="lazy" allowfullscreen></iframe>' +
+            '</div>' +
+          '</div>';
+      }).join('');
+      document.body.insertAdjacentHTML('beforeend', html);
+    }
+
+    document.addEventListener('DOMContentLoaded', render);
+
+    // Refresh all iframes every 10 minutes
+    const REFRESH_INTERVAL = 10 * 60 * 1000;
+    setInterval(function () {
+      document.querySelectorAll('iframe').forEach(function (iframe) {
+        iframe.src = iframe.src;
+      });
+    }, REFRESH_INTERVAL);
+  </script>
+
+</body>
+</html>
